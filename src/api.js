@@ -38,6 +38,9 @@ export async function request(path, { method = "GET", body, signal, auth = true 
     }
     const error = new Error(data?.message || `Erreur API (${response.status})`);
     error.status = response.status;
+    error.fieldErrors = data?.fieldErrors || data?.errors || undefined;
+    error.retryAfter = response.headers.get("Retry-After");
+    error.requestId = response.headers.get("X-Request-Id");
     throw error;
   }
   if (text && data === null) throw new Error("La reponse API n'est pas un JSON valide.");
@@ -118,3 +121,69 @@ export async function updateTripStatus(id, statut) {
   });
   return normalizeTrip(result.trajet);
 }
+
+export async function submitMissionReport(tripId, body) {
+  const result = await request(
+    `/trajets/${encodeURIComponent(tripId)}/releve`,
+    { method: "POST", body }
+  );
+  return result;
+}
+
+export async function getMissionOrderUrl(tripId, options) {
+  const result = await request(
+    `/v2/trips/${encodeURIComponent(tripId)}/mission-order-url`,
+    options
+  );
+  if (!result?.url) throw new Error("URL signée manquante dans la réponse.");
+  return result;
+}
+
+export const getTiresByTruck = (truckId, options) =>
+  request(`/camions/${encodeURIComponent(truckId)}/pneus`, options);
+
+export const createTire = (truckId, body) =>
+  request(`/camions/${encodeURIComponent(truckId)}/pneus`, { method: "POST", body });
+
+export const updateTire = (tireId, body) =>
+  request(`/pneus/${encodeURIComponent(tireId)}`, { method: "PUT", body });
+
+export const archiveTire = (tireId) =>
+  request(`/pneus/${encodeURIComponent(tireId)}`, { method: "DELETE" });
+
+export const getMaintenanceAlerts = (options) =>
+  request("/maintenance/alertes", options);
+
+export const getMaintenanceRules = (options) =>
+  request("/maintenance/regles", options);
+
+export const updateAlert = (alertId, body) =>
+  request(`/maintenance/alertes/${encodeURIComponent(alertId)}`, {
+    method: "PATCH",
+    body,
+  });
+
+export const getReports = (startDate, endDate, options) => {
+  const params = new URLSearchParams();
+  if (startDate) params.set("startDate", startDate);
+  if (endDate) params.set("endDate", endDate);
+  const qs = params.toString();
+  return request(`/reports${qs ? `?${qs}` : ""}`, options);
+};
+
+export const getEcoPerformance = (options) =>
+  request("/v2/analytics/drivers/eco-performance", options);
+
+export const getTiresHealth = (options) =>
+  request("/v2/analytics/tires/health-matrix", options);
+
+export const getFinancialEsg = (startDate, endDate, options) => {
+  const params = new URLSearchParams();
+  if (startDate) params.set("startDate", startDate);
+  if (endDate) params.set("endDate", endDate);
+  const qs = params.toString();
+  return request(`/v2/analytics/trips/financial-esg${qs ? `?${qs}` : ""}`, options);
+};
+
+export const getFleetUtilization = (options) =>
+  request("/v2/analytics/fleet/utilization-trends", options);

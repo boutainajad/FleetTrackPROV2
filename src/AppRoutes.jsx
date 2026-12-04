@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from "react-router-dom";
+import { useEffect, useState } from "react";
 import LoginForm from "./components/LoginForm";
 import AppShell from "./components/AppShell";
 import AdminLayout from "./components/AdminLayout";
@@ -8,6 +8,9 @@ import MyTrips from "./components/MyTrips";
 import MyTripDetail from "./components/MyTripDetail";
 import UserList from "./components/UserList";
 import ChauffeurSelect from "./components/ChauffeurSelect";
+import MaintenancePage from "./components/MaintenancePage";
+import TruckTiresPage from "./components/TruckTiresPage";
+import AnalyticsPage from "./components/AnalyticsPage";
 import { archiveItem, assignTrip, createItem, getItem, getList, updateItem } from "./api";
 
 function home(session) {
@@ -47,6 +50,9 @@ function ResourceList({ resource }) {
     <ul className="item-list">{state.items.map((item) => <li key={item._id} className="item">
       <Link to={`/admin/${resource}/${item._id}`}>{title(item)}</Link>
       <span className="role-badge">{item.statut}</span>
+      {resource === "camions" && (
+        <Link to={`/admin/camions/${item._id}/pneus`}>Pneus</Link>
+      )}
     </li>)}</ul>
   </section>;
 }
@@ -66,118 +72,144 @@ function ResourceForm({ resource, initial, onSaved }) {
     setSaving(true);
     setError("");
     try {
-      const result = initial ? await updateItem(resource, initial._id, body) : await createItem(resource, body);
+      const result = initial
+        ? await updateItem(resource, initial._id, body)
+        : await createItem(resource, body);
       if (onSaved) onSaved(result);
       else navigate(`/admin/${resource}`);
-    } catch (err) { setError(err.message); }
-    finally { setSaving(false); }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
   }
-  return <form className="user-form" onSubmit={submit}>
-    <h3>{initial ? "Modifier" : "Nouveau"} : {resource}</h3>
-    {fields[resource].map(([name, label, type = "text"]) => <div key={name}>
+  return <form className="user-form" onSubmit={submit} aria-busy={saving}>
+    <h2>{initial ? `Modifier ${resource}` : `Nouveau ${resource}`}</h2>
+    {fields[resource].map(([name, label, type]) => <div key={name}>
       <label htmlFor={name}>{label}</label>
-      {name === "marchandise" ? (
-        <select id={name} name={name} defaultValue={initial?.[name] || ""} required disabled={saving}>
-          <option value="">Choisir une marchandise</option>
-          {initial?.[name] && !["Alimentaire", "Matériaux", "Textile"].includes(initial[name]) && (
-            <option value={initial[name]}>{initial[name]}</option>
-          )}
-          {["Alimentaire", "Matériaux", "Textile"].map((option) => (
-            <option key={option} value={option}>{option}</option>
-          ))}
-        </select>
-      ) : (
-        <input id={name} name={name} type={type} defaultValue={initial?.[name] ?? (type === "number" ? 0 : "")} min={type === "number" ? (name === "capacite" ? 1 : 0) : undefined} step={type === "number" ? "any" : undefined} minLength={type === "text" ? (name === "immatriculation" ? 3 : name === "modele" ? 1 : 2) : undefined} required disabled={saving} />
-      )}
+      <input
+        id={name}
+        name={name}
+        type={type || "text"}
+        defaultValue={initial?.[name] ?? ""}
+        required={name !== "kilometrage"}
+        disabled={saving}
+      />
     </div>)}
-    {resource === "trajets" && <ChauffeurSelect disabled={saving} defaultValue={initial?.chauffeur?._id || initial?.chauffeur || ""} />}
-    {resource !== "trajets" && <label>Statut <select name="statut" defaultValue={initial?.statut || "disponible"} disabled={saving}>
-      {["disponible", "en_mission", "maintenance", "archive"].map((value) => <option key={value}>{value}</option>)}
-    </select></label>}
+    {resource !== "trajets" && <>
+      <label htmlFor="statut">Statut</label>
+      <select id="statut" name="statut" defaultValue={initial?.statut || "disponible"} disabled={saving}>
+        <option value="disponible">Disponible</option>
+        <option value="en_mission">En mission</option>
+        <option value="maintenance">Maintenance</option>
+        <option value="archive">Archivé</option>
+      </select>
+    </>}
+    {resource === "trajets" && <ChauffeurSelect defaultValue={initial?.chauffeurId || ""} disabled={saving} />}
     {error && <p role="alert" className="error">{error}</p>}
-    <button type="submit" disabled={saving}>{saving ? "Enregistrement..." : "Enregistrer"}</button>
+    <div className="form-actions">
+      <button type="submit" disabled={saving}>{saving ? "Enregistrement..." : "Enregistrer"}</button>
+      <button type="button" onClick={() => navigate(-1)} disabled={saving}>Annuler</button>
+    </div>
   </form>;
 }
-function AssignmentForm({ id, onSaved }) {
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
-  async function submit(event) {
-    event.preventDefault();
-    const body = Object.fromEntries(new FormData(event.currentTarget));
-    setSaving(true);
-    setError("");
-    try { const result = await assignTrip(id, body); onSaved(result.trajet); }
-    catch (err) { setError(err.message); }
-    finally { setSaving(false); }
-  }
-  return <form className="user-form" onSubmit={submit}>
-    <h3>Assigner le trajet</h3>
-    <ChauffeurSelect name="chauffeurId" disabled={saving} />
-    <p>Renseignez les identifiants MongoDB du camion et de la remorque.</p>
-    {["camionId", "remorqueId"].map((name) => <label key={name}>{name}
-      <input name={name} pattern="[a-fA-F0-9]{24}" required disabled={saving} />
-    </label>)}
-    {error && <p role="alert" className="error">{error}</p>}
-    <button disabled={saving} type="submit">{saving ? "Enregistrement..." : "Assigner"}</button>
-  </form>;
+
+function ResourceNew({ resource }) {
+  const navigate = useNavigate();
+  return <ResourceForm resource={resource} onSaved={() => navigate(`/admin/${resource}`)} />;
 }
+
 function ResourceDetail({ resource }) {
   const { id } = useParams();
-  const [item, setItem] = useState(null);
-  const [error, setError] = useState("");
-  const [editing, setEditing] = useState(false);
-  const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
+  const [state, setState] = useState({ loading: true, item: null, error: "" });
+  const [deleting, setDeleting] = useState(false);
+
   useEffect(() => {
     const controller = new AbortController();
-    getItem(resource, id, { signal: controller.signal }).then(setItem).catch((err) => {
-      if (err.name !== "AbortError") setError(err.message);
-    });
+    setState({ loading: true, item: null, error: "" });
+    getItem(resource, id, { signal: controller.signal }).then(
+      (data) => setState({ loading: false, item: data[resource.slice(0, -1)] || data.item || data, error: "" }),
+      (err) => { if (err.name !== "AbortError") setState({ loading: false, item: null, error: err.message }); },
+    );
     return () => controller.abort();
   }, [resource, id]);
-  async function archive() {
-    if (!window.confirm("Archiver cette ressource ?")) return;
-    setBusy(true);
-    try { await archiveItem(resource, id); navigate(`/admin/${resource}`); }
-    catch (err) { setError(err.message); }
-    finally { setBusy(false); }
+
+  async function handleArchive() {
+    if (!window.confirm("Archiver cet élément ?")) return;
+    setDeleting(true);
+    try {
+      await archiveItem(resource, id);
+      navigate(`/admin/${resource}`);
+    } catch (err) {
+      setState((s) => ({ ...s, error: err.message }));
+      setDeleting(false);
+    }
   }
+
+  if (state.loading) return <p role="status">Chargement...</p>;
+  if (state.error) return <p role="alert" className="error">{state.error}</p>;
+  if (!state.item) return null;
+
   return <section className="detail-panel">
-    <h2>Detail : {resource}</h2>
-    {error && <p role="alert" className="error">{error}</p>}
-    {!item && !error && <p role="status">Chargement...</p>}
-    {item && <>
-      <h3>{title(item)}</h3><p>ID : {item._id}</p><p>Statut : {item.statut}</p>
-      {fields[resource].map(([name, label]) => <p key={name}>{label} : {item[name]}</p>)}
-      {resource === "trajets" ? <AssignmentForm id={id} onSaved={setItem} /> : <>
-        <button type="button" onClick={() => setEditing(!editing)}>Modifier</button>
-        <button type="button" disabled={busy} onClick={archive}>Archiver</button>
-        {editing && <ResourceForm resource={resource} initial={item} onSaved={(value) => { setItem(value); setEditing(false); }} />}
-      </>}
-    </>}
-    <Link to={`/admin/${resource}`}>Retour a la liste</Link>
+    <h2>{title(state.item)}</h2>
+    <pre>{JSON.stringify(state.item, null, 2)}</pre>
+    <ResourceForm
+      resource={resource}
+      initial={state.item}
+      onSaved={(updated) => {
+        setState((s) => ({ ...s, item: updated[resource.slice(0, -1)] || updated.item || updated }));
+      }}
+    />
+    <div className="form-actions">
+      <button type="button" onClick={handleArchive} disabled={deleting}>
+        {deleting ? "Archivage..." : "Archiver"}
+      </button>
+    </div>
+    <Link to={`/admin/${resource}`}>Retour</Link>
   </section>;
 }
 
 export default function AppRoutes({ session, onLogin, onLogout, loading, error }) {
   return <Routes>
-    <Route path="/login" element={session ? <Navigate to={home(session)} replace /> : <LoginForm onLogin={onLogin} loading={loading} error={error} />} />
-    <Route path="/admin" element={<RequireRole session={session} role="admin"><AppShell user={session?.user} onLogout={onLogout}><AdminLayout /></AppShell></RequireRole>}>
-      <Route index element={<p>Bienvenue dans l'espace Admin.</p>} />
+    <Route path="/login" element={
+      session ? <Navigate to={home(session)} replace /> :
+        <LoginForm onLogin={onLogin} loading={loading} error={error} />
+    } />
+    <Route path="/403" element={<p className="error">Accès refusé</p>} />
+    <Route path="/admin" element={
+      <RequireRole session={session} role="admin">
+        <AppShell user={session?.user} onLogout={onLogout}>
+          <AdminLayout />
+        </AppShell>
+      </RequireRole>
+    }>
+      <Route index element={<p>Bienvenue dans l'espace Admin</p>} />
       <Route path="utilisateurs" element={<UserList />} />
-      {Object.keys(fields).map((resource) => <Route key={resource} path={resource}>
-        <Route index element={<ResourceList key={resource} resource={resource} />} />
-        <Route path="nouveau" element={<ResourceForm key={resource} resource={resource} />} />
-        <Route path=":id" element={<ResourceDetail key={resource} resource={resource} />} />
-      </Route>)}
+      <Route path="camions" element={<ResourceList resource="camions" />} />
+      <Route path="camions/nouveau" element={<ResourceNew resource="camions" />} />
+      <Route path="camions/:id" element={<ResourceDetail resource="camions" />} />
+      <Route path="camions/:id/pneus" element={<TruckTiresPage />} />
+      <Route path="remorques" element={<ResourceList resource="remorques" />} />
+      <Route path="remorques/nouveau" element={<ResourceNew resource="remorques" />} />
+      <Route path="remorques/:id" element={<ResourceDetail resource="remorques" />} />
+      <Route path="trajets" element={<ResourceList resource="trajets" />} />
+      <Route path="trajets/nouveau" element={<ResourceNew resource="trajets" />} />
+      <Route path="trajets/:id" element={<ResourceDetail resource="trajets" />} />
+      <Route path="maintenance" element={<MaintenancePage />} />
+      <Route path="analytics" element={<AnalyticsPage />} />
     </Route>
-    <Route path="/chauffeur" element={<RequireRole session={session} role="chauffeur"><AppShell user={session?.user} onLogout={onLogout}><DriverLayout /></AppShell></RequireRole>}>
-      <Route index element={<p>Bienvenue Chauffeur.</p>} />
+    <Route path="/chauffeur" element={
+      <RequireRole session={session} role="chauffeur">
+        <AppShell user={session?.user} onLogout={onLogout}>
+          <DriverLayout />
+        </AppShell>
+      </RequireRole>
+    }>
+      <Route index element={<p>Bienvenue dans l'espace Chauffeur</p>} />
       <Route path="trajets" element={<MyTrips />} />
       <Route path="trajets/:id" element={<MyTripDetail />} />
     </Route>
-    <Route path="/403" element={<section><h2>Acces refuse</h2><Link to={session?.role === "admin" || session?.role === "chauffeur" ? home(session) : "/login"}>Retour</Link>{session && <button type="button" onClick={onLogout}>Deconnexion</button>}</section>} />
-    <Route path="/" element={<Navigate to={home(session)} replace />} />
-    <Route path="*" element={<section><h2>404 - Page introuvable</h2><Link to="/">Retour a l'accueil</Link></section>} />
+    <Route path="*" element={<Navigate to={home(session)} replace />} />
   </Routes>;
 }
